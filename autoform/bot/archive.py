@@ -86,7 +86,11 @@ class ArchiveTraceStore(TraceStore):
                     self._archive_messages[trace_id] = list(messages)
             else:
                 self._archive_messages[trace_id] = list(messages)
-            self._message_counts[trace_id] = len(messages)
+            # Seed the diff counter with the *archived* message count, not the
+            # live trace's count: on resume the archive already contains the
+            # history, so messages in the live trace beyond the archived count
+            # must still be appended on this first save.
+            self._message_counts[trace_id] = len(self._archive_messages[trace_id])
 
         # Diff and append — runs on every save, including the first after loading from disk
         prev_count = self._message_counts[trace_id]

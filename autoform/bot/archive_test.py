@@ -157,26 +157,51 @@ class TestArchiveTraceStore:
 
         # Second session: new store, archive file exists on disk
         store2 = ArchiveTraceStore(run_dir, archive_dir)
-        # Agent resumes with same messages + new ones
+        # Agent resumes with same messages + new ones. The diff counter must be
+        # seeded with the *archived* count so the resumed messages are appended
+        # on this very first save, not silently dropped.
         msgs_resumed = msgs + [{"role": "user", "content": "msg2"}]
         store2.save(FakeTrace("t1", msgs_resumed))
 
         archive = json.loads((archive_dir / "t1.json").read_text())
-        # On first encounter with existing archive, counter is set to len(msgs_resumed)=4.
-        # Since this is the first save for this trace_id in store2, no diff is computed.
-        # The archive retains its loaded messages (3) — no new messages since it's initialization.
-        # Actually, on first encounter: we load archive (3 msgs), set counter=4.
-        # But we don't append anything on first encounter. So archive still has 3 msgs.
-        # This is correct — the 4th message will be captured on subsequent saves.
-        assert len(archive["messages"]) == 3
+        assert archive["messages"] == msgs_resumed
 
         # Third save: add another message
         msgs_more = msgs_resumed + [{"role": "assistant", "content": "resp2"}]
         store2.save(FakeTrace("t1", msgs_more))
 
         archive = json.loads((archive_dir / "t1.json").read_text())
-        assert len(archive["messages"]) == 4
-        assert archive["messages"][3] == {"role": "assistant", "content": "resp2"}
+        assert archive["messages"] == msgs_more
+
+    def test_resume_after_compaction_appends_summary(self, tmp_path: Path) -> None:
+        run_dir = tmp_path / "traces"
+        archive_dir = tmp_path / "archive" / "traces"
+
+        # First session: build archive with full history
+        store1 = ArchiveTraceStore(run_dir, archive_dir)
+        msgs_pre = [
+            {"role": "system", "content": "sys"},
+            {"role": "user", "content": "msg1"},
+            {"role": "assistant", "content": "resp1"},
+            {"role": "user", "content": "msg2"},
+            {"role": "assistant", "content": "resp2"},
+        ]
+        store1.save(FakeTrace("t1", msgs_pre))
+
+        # Second session: new store, archive file exists on disk. The live trace
+        # has been compacted (system prompt + summary). The summary must be
+        # appended to the archived history, not lost.
+        store2 = ArchiveTraceStore(run_dir, archive_dir)
+        msgs_post = [
+            {"role": "system", "content": "sys"},
+            {"role": "assistant", "content": "summary of previous conversation"},
+        ]
+        store2.save(FakeTrace("t1", msgs_post))
+
+        archive = json.loads((archive_dir / "t1.json").read_text())
+        assert len(archive["messages"]) == 6
+        assert archive["messages"][:5] == msgs_pre
+        assert archive["messages"][5] == {"role": "assistant", "content": "summary of previous conversation"}
 
     def test_subdirectory_trace_ids(self, tmp_path: Path) -> None:
         run_dir = tmp_path / "traces"
